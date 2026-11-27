@@ -30,6 +30,9 @@ pub struct FrameInterpolatedArchetypes {
     policies: Vec<CachedFrameInterpolationPolicy>,
     policy_ids: HashMap<InterpolationArchetypeKey, usize, NoOpHash>,
     resolution_scratch: RuleResolutionScratch,
+    /// Components the param writes, read from [`InterpolationRegistry`] when the
+    /// state is created: `init_access` no longer receives the world.
+    component_write_ids: Vec<ComponentId>,
 }
 
 /// System param exposing cached frame interpolation archetypes and a low-level world cell.
@@ -78,22 +81,16 @@ unsafe impl SystemParam for FrameInterpolationWorld<'_, '_> {
         state: &Self::State,
         _system_meta: &mut SystemMeta,
         system_access: &mut SystemAccess,
-        world: &mut World,
-    ) {
+    ) -> Result<(), bevy_ecs::system::SystemParamAccessConflict> {
         let mut filtered_access = FilteredAccess::default();
         filtered_access.and_with(state.frame_interpolate_component_id);
-
-        if let Some(registry) = world.get_resource::<InterpolationRegistry>() {
-            for component_id in registry.frame_component_write_ids() {
-                // Histories and live values are optional; the skip marker only selects a policy.
-                filtered_access.access_mut().add_write(component_id);
-            }
+        for &component_id in &state.component_write_ids {
+            // Histories and live values are optional; the skip marker only selects a policy.
+            filtered_access.access_mut().add_write(component_id);
         }
-
-        let access = filtered_access;
-        system_access.try_add(access).expect(
-            "error[B0001]: dynamic component access conflicts with a previous system parameter",
-        );
+        system_access
+            .try_extend_single(filtered_access)
+            .map_err(bevy_ecs::system::SystemParamAccessConflict::new::<Self>)
     }
 
     unsafe fn get_param<'world, 'state>(
@@ -116,6 +113,10 @@ impl FromWorld for FrameInterpolatedArchetypes {
             policies: Vec::new(),
             policy_ids: HashMap::default(),
             resolution_scratch: RuleResolutionScratch::default(),
+            component_write_ids: world
+                .get_resource::<InterpolationRegistry>()
+                .map(|registry| registry.frame_component_write_ids())
+                .unwrap_or_default(),
         }
     }
 }

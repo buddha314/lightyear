@@ -191,24 +191,21 @@ unsafe impl<const MODE: u8> SystemParam for PredictionWorld<'_, '_, MODE> {
         state: &Self::State,
         system_meta: &mut SystemMeta,
         system_access: &mut SystemAccess,
-        world: &mut World,
-    ) {
+    ) -> Result<(), bevy_ecs::system::SystemParamAccessConflict> {
         <Res<'static, PredictionRegistry> as SystemParam>::init_access(
             &state.registry,
             system_meta,
             system_access,
-            world,
-        );
+        )?;
         <ResMut<'static, PredictedArchetypes> as SystemParam>::init_access(
             &state.cache,
             system_meta,
             system_access,
-            world,
-        );
+        )?;
         let access = state.declared_access.clone();
-        system_access.try_add(access).expect(
-            "error[B0001]: dynamic component access conflicts with a previous system parameter",
-        );
+        system_access
+            .try_extend_single(access)
+            .map_err(bevy_ecs::system::SystemParamAccessConflict::new::<Self>)
     }
 
     unsafe fn get_param<'world, 'state>(

@@ -133,14 +133,12 @@ unsafe impl SystemParam for SyncedInterpolationTimeline<'_, '_> {
         state: &Self::State,
         system_meta: &mut SystemMeta,
         system_access: &mut SystemAccess,
-        world: &mut World,
-    ) {
+    ) -> Result<(), bevy_ecs::system::SystemParamAccessConflict> {
         <Res<'static, InterpolationTimeline> as SystemParam>::init_access(
             state,
             system_meta,
             system_access,
-            world,
-        );
+        )
     }
 
     #[inline]
