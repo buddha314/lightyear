@@ -326,6 +326,25 @@ impl Plugin for LightyearAvianPlugin {
                             FixedPostUpdate,
                         );
                         LightyearAvianPlugin::sync_position_to_transform(app, FixedPostUpdate);
+
+                        // A rollback restores Position/Rotation (and snaps them to confirmed
+                        // values at the start of replayed ticks), but not Transform. The import
+                        // above would then overwrite the restored state with the stale Transform
+                        // on the first replayed tick, and corrections would never take. So in a
+                        // rollback, after the snap, make Transform canonical again.
+                        LightyearAvianPlugin::sync_position_to_transform(app, FixedPreUpdate);
+                        LightyearAvianPlugin::propagate_transform(app, FixedPreUpdate);
+                        app.configure_sets(
+                            FixedPreUpdate,
+                            (
+                                PhysicsTransformSystems::PositionToTransform
+                                    .after(PredictionSystems::SnapToConfirmed)
+                                    .run_if(lightyear_core::timeline::is_in_rollback),
+                                PhysicsTransformSystems::Propagate
+                                    .run_if(lightyear_core::timeline::is_in_rollback),
+                            )
+                                .chain(),
+                        );
                     }
 
                     // This is the only Position -> Transform sync in the default configuration.
@@ -1702,6 +1721,67 @@ mod tests_3d {
 
         let transform = app.world().get::<Transform>(entity).unwrap();
         assert_eq!(transform.translation, visual_position.f32());
+    }
+
+    /// With `sync_to_transform`, a rollback's restored Position must reach Transform before
+    /// the replayed tick imports Transform into Position (it once overwrote every
+    /// correction with the stale pre-rollback pose).
+    #[test]
+    fn rollback_makes_transform_follow_the_restored_position() {
+        let mut app = App::new();
+        // The fixed-tick schedules exist in any app with a fixed loop.
+        app.init_schedule(FixedPreUpdate);
+        app.init_resource::<bevy_transform::systems::StaticTransformOptimizations>();
+        app.init_resource::<Time>();
+        app.add_plugins((
+            PhysicsSchedulePlugin::default(),
+            FrameInterpolationPlugin,
+            LightyearAvianPlugin {
+                replication_mode: AvianReplicationMode::Position {
+                    sync_to_transform: true,
+                },
+                ..Default::default()
+            },
+        ));
+        app.finish();
+
+        let restored = Position::new(RVector::new(10.0, 20.0, 30.0));
+        let entity = app
+            .world_mut()
+            .spawn((
+                RigidBody::Kinematic,
+                restored,
+                Rotation::default(),
+                Transform::default(),
+                GlobalTransform::default(),
+            ))
+            .id();
+        // The pose predicted before the rollback, which restored `restored`.
+        app.world_mut().get_mut::<Transform>(entity).unwrap().translation =
+            bevy_math::Vec3::new(3.0, 4.0, 5.0);
+
+        // Outside a rollback, the start of a tick leaves Transform alone.
+        app.world_mut().run_schedule(FixedPreUpdate);
+        assert_eq!(
+            app.world().get::<Transform>(entity).unwrap().translation,
+            bevy_math::Vec3::new(3.0, 4.0, 5.0)
+        );
+
+        // In a rollback, the restored Position reaches Transform and GlobalTransform...
+        app.insert_resource(lightyear_core::timeline::Rollback::FromState);
+        app.world_mut().run_schedule(FixedPreUpdate);
+        assert_eq!(
+            app.world().get::<Transform>(entity).unwrap().translation,
+            restored.f32()
+        );
+        assert_eq!(
+            app.world().get::<GlobalTransform>(entity).unwrap().translation(),
+            restored.f32()
+        );
+
+        // ...so the replayed tick's import keeps the restored state.
+        app.world_mut().run_schedule(FixedPostUpdate);
+        assert_eq!(app.world().get::<Position>(entity), Some(&restored));
     }
 
     #[test]
