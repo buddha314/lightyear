@@ -95,9 +95,7 @@ use bevy_math::Vec2 as Vector;
 #[cfg(all(test, feature = "3d", not(feature = "2d")))]
 use bevy_math::Vec3 as Vector;
 use bevy_transform::components::GlobalTransform;
-use bevy_transform::systems::{
-    mark_dirty_trees, propagate_parent_transforms, sync_simple_transforms,
-};
+use bevy_transform::systems::{propagate_transforms, sync_simple_transforms};
 use bevy_transform::{TransformSystems, components::Transform};
 #[allow(unused_imports)]
 use tracing::info;
@@ -604,8 +602,7 @@ impl LightyearAvianPlugin {
         app.add_systems(
             schedule,
             (
-                mark_dirty_trees,
-                propagate_parent_transforms,
+                propagate_transforms,
                 sync_simple_transforms,
             )
                 .chain()
